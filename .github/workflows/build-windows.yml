@@ -16,6 +16,9 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Test on Windows
+        run: uv run --locked --group dev pytest -q
+
       - name: Build LOLauncher.zip
         shell: pwsh
         run: .\build.ps1

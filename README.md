@@ -5,26 +5,22 @@
 <div align="center">
 
 ![Windows Version](https://img.shields.io/badge/WinOS_Version-10%2B-green?logo=windows)
-[![GitHub License](https://img.shields.io/github/license/ChenglongMa/LOLauncher)](https://github.com/ChenglongMa/LOLauncher/blob/main/LICENSE)
+[![GitHub License](https://img.shields.io/github/license/leclerc04/LoLQuickChat)](./LICENSE)
 
 </div>
 
-# 英雄联盟，一键喊话！
+# LoLQuickChat · 英雄联盟一键喊话
 
-本仓库是 LOLauncher 的**精简版本**，只保留 **一键喊话** 功能。
+在 Windows 上按住 **Esc 下方的 `~` 键**查看预设，按主键盘 **`1` 到 `9`** 发送对应消息，松开 `~` 收起面板。无需按 Shift。
 
-以下功能已经移除：
+例如，把以下内容写进 `quick_chat.txt`，按住 `~` 后按 `2` 就会发送“等我到再开”。继续按 `4` 可以再发一句“先撤退”。
 
-- 修改英雄联盟 / 云顶之弈语言
-- 启动 Riot Client / 游戏
-- 自动更新检查
-- 其他与一键喊话无关的设置项
-
-## 功能
-
-### 一键喊话
-
-您可以设置一键喊话的**快捷键**以及**喊话内容**。
+```text
+中路消失
+等我到再开
+准备小龙
+先撤退
+```
 
 > [!IMPORTANT]
 >
@@ -36,12 +32,9 @@
 
 ## 安装并运行
 
-1. 前往 [Release 页面](https://github.com/ChenglongMa/LOLauncher/releases/latest) 下载最新版本的 `LOLauncher.zip`。
-2. 解压缩 `LOLauncher.zip` 到任意目录。
-3. 运行 `LOLauncher.exe`。
-
-> [!NOTE]
-> 发布页面中的旧版本可能仍包含完整功能。如需只使用一键喊话，请使用本仓库重新构建的版本。
+1. 打开本仓库的 [Windows 构建记录](https://github.com/leclerc04/LoLQuickChat/actions/workflows/build-windows.yml)，选择一次成功的构建。
+2. 登录 GitHub，在页面下方的 Artifacts 下载 `LOLauncher-windows-x64`。解压下载的文件和里面的 `LOLauncher.zip`。
+3. 运行 `LOLauncher.exe`。程序会申请管理员权限，以便向同样以管理员身份运行的游戏发送按键。
 
 ## 使用说明
 
@@ -49,8 +42,8 @@
 2. 打开“一键喊话”开关，并选择快捷键。
 3. 点击“设置喊话内容”，编辑 `quick_chat.txt`，一行一条消息，以 `#` 开头的行会被忽略。
 4. 启动英雄联盟并进入对局，确保聊天框处于关闭状态。
-5. 按一次快捷键（默认是 Esc 下方那个 `` ` `` / `~` 键）弹出喊话列表并保持显示，**松开按键面板也不会消失**；列表前 9 条带数字前缀，**按数字键 `1`～`9` 直接发送对应序号**，也可以继续用鼠标点击某一条发送。
-6. 按 `Esc`、点击面板外部，或再次按快捷键即可关闭面板；重新弹出时会重新加载 `quick_chat.txt`。
+5. 在对局窗口中按住快捷键，按 `1`、`2`、`3`、`4` 分别发送前四条有效消息。可用到 `9`，也可以用鼠标点击列表。长按同一个数字只发送一次，再次按下才会重新发送。
+6. 松开快捷键或按 `Esc` 收起列表。下次按住时会重新读取预设。游戏不在前台时只预览，不会发送消息。
 
 关闭主窗口会最小化到系统托盘；可以通过托盘菜单显示窗口、开关一键喊话或完全退出。
 

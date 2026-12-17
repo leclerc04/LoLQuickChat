@@ -1,7 +1,5 @@
 import ctypes
-import locale
 import os
-import re
 import subprocess
 import sys
 import time
@@ -25,41 +23,37 @@ def get_window_size(hwnd: int) -> tuple[int, int] | None:
     return None
 
 
-def is_running(process_name: str) -> int | None:
+def foreground_window() -> int | None:
+    user = ctypes.windll.user32
+    user.GetForegroundWindow.restype = wintypes.HWND
+    return user.GetForegroundWindow()
+
+
+def window_pid(hwnd: int) -> int:
+    pid = wintypes.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
+    return pid.value
+
+
+def foreground_game(process_name: str) -> int | None:
+    """Resolve the foreground executable without spawning tasklist on the hook thread."""
+    hwnd = foreground_window()
+    if not hwnd:
+        return None
+    kernel = ctypes.windll.kernel32
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    handle = kernel.OpenProcess(0x1000, False, window_pid(hwnd))  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
     try:
-        commands = ["tasklist", "/FI", f"ImageName eq {process_name}", "/FI", "Status eq Running", "/FO", "LIST"]
-        default_encoding = locale.getpreferredencoding()
-        output = subprocess.check_output(commands, creationflags=subprocess.CREATE_NO_WINDOW).decode(default_encoding)
-        match = re.search(r"PID:\s+(\d+)", output)
-        if match:
-            return int(match.group(1))
-    except Exception as exc:
-        print(f"Error checking if {process_name} is running: {exc}")
+        path = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(path))
+        if kernel.QueryFullProcessImageNameW(wintypes.HANDLE(handle), 0, path, ctypes.byref(size)):
+            if os.path.basename(path.value).casefold() == process_name.casefold():
+                return hwnd
+    finally:
+        kernel.CloseHandle(wintypes.HANDLE(handle))
     return None
-
-
-def is_foreground_window(pid: int) -> bool:
-    foreground_window = ctypes.windll.user32.GetForegroundWindow()
-    pid_foreground_window = wintypes.DWORD()
-    ctypes.windll.user32.GetWindowThreadProcessId(foreground_window, ctypes.byref(pid_foreground_window))
-    return pid_foreground_window.value == pid
-
-
-def bring_to_foreground(pid: int) -> None:
-    import mouse
-
-    def enum_windows_proc(hwnd, lparam):
-        pid_window = wintypes.DWORD()
-        ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid_window))
-        if pid_window.value == pid:
-            ctypes.windll.user32.SetForegroundWindow(hwnd)
-            ctypes.windll.user32.SetFocus(hwnd)
-            mouse.click()
-            return False
-        return True
-
-    callback = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)(enum_windows_proc)
-    ctypes.windll.user32.EnumWindows(callback, 0)
 
 
 def open_web(url: str) -> None:
@@ -119,8 +113,29 @@ def relaunch_as_admin() -> bool:
     return result is not None and result > 32
 
 
-def send_text(text: str, keyboard_module) -> None:
-    keyboard_module.send("enter")
+def send_text(text: str, game: int) -> None:
+    # keyboard.write releases all held keys, including the panel trigger.
+    # Use its Windows Unicode backend directly so physical releases stay observable.
+    from keyboard import _winkeyboard as keys
+
+    current = foreground_window()
+    if current != game:
+        # A click on our list may have moved focus. Never take it from another app.
+        if not current or window_pid(current) != os.getpid():
+            return
+        ctypes.windll.user32.SetForegroundWindow(wintypes.HWND(game))
+        if foreground_window() != game:
+            return
+
+    def enter():
+        keys.press(0x1C)
+        keys.release(0x1C)
+
+    enter()
     time.sleep(0.05)
-    keyboard_module.write(text)
-    keyboard_module.send("enter")
+    for character in text:
+        if foreground_window() != game:
+            return
+        keys.type_unicode(character)
+    if foreground_window() == game:
+        enter()

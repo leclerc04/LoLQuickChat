@@ -107,7 +107,7 @@ class App:
                         command=lambda: self.set_quick_chat_enabled(self.quick_chat_var.get())).pack()
 
         shortcut_frame = ttk.Frame(group)
-        ttk.Label(shortcut_frame, text="快捷键").pack(side=tk.LEFT, padx=self.control_padding)
+        ttk.Label(shortcut_frame, text="按住快捷键").pack(side=tk.LEFT, padx=self.control_padding)
         shortcuts = ["`", "Alt", "Ctrl", "Shift", "Tab"]
         shortcut = self.config.get("QuickChatShortcut", "`")
         if shortcut not in shortcuts:
@@ -135,7 +135,7 @@ class App:
         self.ui_events.put(callback)
 
     def process_ui_events(self) -> None:
-        self.ui_timer = self.root.after(75, self.process_ui_events)
+        self.ui_timer = self.root.after(16, self.process_ui_events)
         while True:
             try:
                 callback = self.ui_events.get_nowait()
@@ -179,12 +179,11 @@ class App:
         self.update_quick_chat_controls()
         self.tray_app.update_menu()
         if checked:
-            self.update_status("一键喊话已启用")
+            self.update_status("按住快捷键，按 1–9 发送，松开收起")
             create_quick_chat_file(self.config_filename)
             self.quick_chat_dialog.set_hotkey(self.shortcut_var.get())
         else:
             self.update_status("一键喊话已禁用")
-            self.quick_chat_dialog.hide_window()
             self.quick_chat_dialog.disable_hotkey()
 
     def update_quick_chat_controls(self) -> None:

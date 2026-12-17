@@ -1,18 +1,13 @@
 import os
-import threading
 import tkinter as tk
-
-import keyboard
-import mouse
+from concurrent.futures import ThreadPoolExecutor
 
 from assets import get_asset
-from core.platform import is_running
-from core.quick_chat import create_quick_chat_file, read_quick_chat_file, send_text_to_lol_chat
+from core.constants import DEFAULT_PROCESS_NAME
+from core.platform import send_text
+from core.quick_chat import create_quick_chat_file, read_quick_chat_file
+from core.shortcuts import GRAVE, GRAVE_KEYS, NUMBER_KEYS, HoldShortcut
 from ui.utils import reset_list_box_colors
-
-# 面板显示期间按下这些数字键即可发送对应序号的喊话；Esc 或点击面板外部关闭面板。
-NUMBER_SHORTCUTS = ("1", "2", "3", "4", "5", "6", "7", "8", "9")
-CLOSE_SHORTCUT = "esc"
 
 
 class QuickChatDialog(tk.Toplevel):
@@ -21,11 +16,10 @@ class QuickChatDialog(tk.Toplevel):
         self.app = app
         self.hotkey = None
         self.shortcut = None
-        self.lol_pid = None
-        self.lock = threading.Lock()
+        self.game = None
+        self.binding = None
+        self.sender = None
         self.drag_origin = None
-        self.grave_pressed = False
-        self.panel_hooks = []
         self.chat_messages = []
 
         # UI setup
@@ -38,6 +32,10 @@ class QuickChatDialog(tk.Toplevel):
         self.withdraw()
         self.title("一键喊话")
         self.iconbitmap(get_asset('icon.ico'))
+        # A borderless popup can be shown without activating the launcher.
+        self.overrideredirect(True)
+        self.hint = tk.Label(self, bg=self.default_bg, fg=self.hover_bg, anchor="w")
+        self.hint.pack(fill=tk.X, padx=6, pady=(4, 0))
         self.chat_listbox = self.create_listbox(self)
         self.attributes('-topmost', True)
         self.attributes('-alpha', 0.95)
@@ -117,107 +115,60 @@ class QuickChatDialog(tk.Toplevel):
         self.send_chat(selection[0])
 
     def send_chat(self, index: int) -> None:
-        if not self.winfo_viewable() or not 0 <= index < len(self.chat_messages):
-            return
-        selected_chat = self.chat_messages[index]
-        self.hide_window()
-        if not self.lol_pid:
-            return
-
-        thread = threading.Thread(target=send_text_to_lol_chat, args=(selected_chat, self.lock, self.lol_pid), daemon=True)
-        thread.start()
-
-    def enable_panel_shortcuts(self) -> None:
-        """面板显示期间：数字键直接发送、Esc 或点击面板外部关闭。"""
-        if self.panel_hooks:
-            return
-
-        def send(index):
-            def handler(_event):
-                self.app.post_to_ui(lambda: self.send_chat(index))
-            return handler
-
-        for index, shortcut in enumerate(NUMBER_SHORTCUTS):
-            self.panel_hooks.append(keyboard.on_release_key(shortcut, send(index)))
-        self.panel_hooks.append(
-            keyboard.on_release_key(CLOSE_SHORTCUT, lambda _event: self.app.post_to_ui(self.hide_window))
-        )
-        click_hook = mouse.on_button(self.on_global_click, buttons=(mouse.LEFT,), types=(mouse.DOWN,))
-        self.panel_hooks.append(lambda: mouse.unhook(click_hook))
-
-    def disable_panel_shortcuts(self) -> None:
-        for remove in self.panel_hooks:
-            remove()
-        self.panel_hooks.clear()
-
-    def on_global_click(self, _event=None) -> None:
-        # 鼠标钩子运行在监听线程，位置必须在切回 UI 线程前取好。
-        position = mouse.get_position()
-        self.app.post_to_ui(lambda: self.hide_if_clicked_outside(*position))
-
-    def hide_if_clicked_outside(self, x: int, y: int) -> None:
-        if not self.winfo_viewable():
-            return
-        left, top = self.winfo_rootx(), self.winfo_rooty()
-        if not (left <= x <= left + self.winfo_width() and top <= y <= top + self.winfo_height()):
-            self.hide_window()
+        if self.game and self.sender and 0 <= index < len(self.chat_messages):
+            self.sender.submit(send_text, self.chat_messages[index], self.game)
+            self.chat_listbox.selection_clear(0, tk.END)
 
     def hide_window(self) -> None:
-        self.disable_panel_shortcuts()
+        self.game = None
         self.withdraw()
 
     def disable_hotkey(self):
+        self.binding = None
         if self.hotkey is not None:
-            self.hotkey()  # Both keyboard registration APIs return a removal callback.
+            self.hotkey()
             self.hotkey = None
             self.shortcut = None
-        self.grave_pressed = False
-
-    def on_grave_key(self, event):
-        # 只在“按下”时切换一次，忽略按住不放产生的自动重复，松开 ` 面板保持显示。
-        if event.event_type != keyboard.KEY_DOWN:
-            self.grave_pressed = False
-            return
-        if self.grave_pressed:
-            return
-        self.grave_pressed = True
-        self.app.post_to_ui(self.toggle_window)
+        if self.sender:
+            self.sender.shutdown(wait=False, cancel_futures=True)
+            self.sender = None
+        self.hide_window()
 
     def set_hotkey(self, shortcut):
+        import keyboard
+
         if not shortcut or shortcut == self.shortcut:
             return
         self.disable_hotkey()
+        triggers = (GRAVE,) if shortcut in GRAVE_KEYS else keyboard.key_to_scan_codes(shortcut)
 
-        def toggle(*_):
-            self.app.post_to_ui(self.toggle_window)
+        def post(action, *args):
+            # Ignore queued events from a previous binding after disabling or rebinding.
+            def dispatch():
+                if self.binding is binding and self.app.quick_chat_enabled:
+                    action(*args)
+            self.app.post_to_ui(dispatch)
 
-        if shortcut in ("`", "~", "～", "·"):
-            # Windows scan code for the key below Esc, independent of Shift and IME.
-            self.hotkey = keyboard.hook_key(0x29, self.on_grave_key)
-        else:
-            self.hotkey = keyboard.add_hotkey(shortcut, toggle)
+        binding = HoldShortcut(
+            triggers, self.app.config.get("Process Name", DEFAULT_PROCESS_NAME),
+            lambda game: post(self.show_window, game),
+            lambda index: post(self.send_chat, index),
+            lambda: post(self.hide_window),
+        )
+        self.binding = binding
+        self.sender = ThreadPoolExecutor(max_workers=1, thread_name_prefix="quick-chat")
+        self.hotkey = keyboard.hook(binding, suppress=True)
         self.shortcut = shortcut
 
-    def toggle_window(self):
-        if not self.app.quick_chat_enabled:
-            return
-        if self.winfo_viewable():
-            self.hide_window()
-            return
-        self.lol_pid = is_running(self.app.config.get("Process Name", "League of Legends.exe"))
-        if not self.lol_pid:
-            decision = self.app.dialog.choose(
-                "提示", "游戏对局未开始，是否显示一键喊话对话框？", ["是", "取消", "关闭一键喊话"],
-            )
-            if decision == "关闭一键喊话":
-                self.app.set_quick_chat_enabled(False)
-                return
-            if decision != "是":
-                return
+    def show_window(self, game):
+        # A fast chord may finish before Tk runs. Load its messages even when
+        # there is no longer a reason to draw the popup.
         self.refresh_chat_list()
-        self.deiconify()
-        self.lift()
-        self.enable_panel_shortcuts()
+        self.game = game
+        if self.binding.active:
+            self.hint.configure(text="按 1–9 发送，松开快捷键收起" if game else "仅预览 · 请切回游戏后重按快捷键")
+            self.deiconify()
+            self.lift()
 
     def refresh_chat_list(self):
         path = self.app.quick_chat_filename
@@ -227,7 +178,7 @@ class QuickChatDialog(tk.Toplevel):
         self.chat_listbox.delete(0, tk.END)
         for index, message in enumerate(self.chat_messages, start=1):
             # 前 9 条带上数字前缀，和面板显示期间可用的数字键一一对应。
-            prefix = f"{index}. " if index <= len(NUMBER_SHORTCUTS) else "   "
+            prefix = f"{index}. " if index <= len(NUMBER_KEYS) else "   "
             self.chat_listbox.insert(tk.END, f"{prefix}{message}")
 
     def do_move(self, event):
